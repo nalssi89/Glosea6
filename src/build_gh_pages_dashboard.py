@@ -16,14 +16,14 @@ import base64
 import numpy as np
 import pandas as pd
 
-REPO_DIR = "/working_dir/c_d6fb87aa2adf01fb/Glosea6_repo"
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RES_DIR = os.path.join(REPO_DIR, "results")
 DOCS_DIR = os.path.join(REPO_DIR, "docs")
-OUT_ART = "/working_dir/c_d6fb87aa2adf01fb/artifacts/file_generation/ttl=63d/output"
-GEO_PATH = "/working_dir/c_d6fb87aa2adf01fb/data/geo/southkorea_maps.geojson"
-NK_GEO_PATH = "/working_dir/c_d6fb87aa2adf01fb/data/geo/northkorea_adm0.geojson"
-ASOS_META = "/working_dir/c_d6fb87aa2adf01fb/data/asos/asos66_stations_meta.csv"
-NK_META = "/working_dir/c_d6fb87aa2adf01fb/data/nk/nk27_stations_meta.csv"
+OUT_ART = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
+GEO_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "geo", "southkorea_maps.geojson")
+NK_GEO_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "geo", "northkorea_adm0.geojson")
+ASOS_META = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "asos", "asos66_stations_meta.csv")
+NK_META = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nk", "nk27_stations_meta.csv")
 
 os.makedirs(DOCS_DIR, exist_ok=True)
 os.makedirs(OUT_ART, exist_ok=True)

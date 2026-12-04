@@ -21,10 +21,10 @@ from shapely.geometry import shape, Point, box
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
-BASE_DIR = "/working_dir/c_d6fb87aa2adf01fb"
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NK_DIR = os.path.join(BASE_DIR, "data/nk")
 GEO_DIR = os.path.join(BASE_DIR, "data/geo")
-RES_DIR = os.path.join(BASE_DIR, "Glosea6_repo/results")
+RES_DIR = os.path.join(BASE_DIR, "results")
 os.makedirs(NK_DIR, exist_ok=True)
 os.makedirs(RES_DIR, exist_ok=True)
 

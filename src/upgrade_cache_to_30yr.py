@@ -13,8 +13,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-EX = "/working_dir/c_d6fb87aa2adf01fb/data/glosea6/extracted"
-CACHE_DIR = "/working_dir/c_d6fb87aa2adf01fb/Glosea6_repo/data_cache"
+EX = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "glosea6", "extracted")
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data_cache")
 
 from build_cache import load_era5_daily, build_bilinear_weights, range_mean_era5
 

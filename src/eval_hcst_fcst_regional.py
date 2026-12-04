@@ -19,8 +19,8 @@ import pandas as pd
 from scipy import stats
 from concurrent.futures import ProcessPoolExecutor
 
-BASE_DIR = "/working_dir/c_d6fb87aa2adf01fb"
-REPO_DIR = os.path.join(BASE_DIR, "Glosea6_repo")
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_DIR = BASE_DIR
 CACHE_DIR = os.path.join(REPO_DIR, "data_cache")
 RES_DIR = os.path.join(REPO_DIR, "results")
 OUT_DIR = os.path.join(BASE_DIR, "artifacts/file_generation/ttl=63d/output")

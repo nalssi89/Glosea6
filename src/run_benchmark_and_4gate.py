@@ -22,9 +22,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-CACHE_DIR = "/working_dir/c_d6fb87aa2adf01fb/Glosea6_repo/data_cache"
-RES_DIR = "/working_dir/c_d6fb87aa2adf01fb/Glosea6_repo/results"
-EX = "/working_dir/c_d6fb87aa2adf01fb/data/glosea6/extracted"
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data_cache")
+RES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results")
+EX = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "glosea6", "extracted")
 os.makedirs(RES_DIR, exist_ok=True)
 
 
@@ -501,16 +501,16 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv, nk_coords, nk2
 
 def main():
     t_all = time.time()
-    asos_coords = pd.read_csv("/working_dir/c_d6fb87aa2adf01fb/data/asos/asos66_stations_meta.csv").sort_values("stn").reset_index(drop=True)
-    asos66_daily = pd.read_parquet("/working_dir/c_d6fb87aa2adf01fb/data/asos/asos66_daily_1973_2026.parquet")
+    asos_coords = pd.read_csv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "asos", "asos66_stations_meta.csv")).sort_values("stn").reset_index(drop=True)
+    asos66_daily = pd.read_parquet(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "asos", "asos66_daily_1973_2026.parquet"))
     asos66_daily["date_int"] = asos66_daily["date"].dt.strftime("%Y%m%d").astype(int)
     stns66 = asos_coords["stn"].tolist()
     asos66_piv = {
         "t15m": asos66_daily.pivot(index="date_int", columns="stn", values="tmean").reindex(columns=stns66),
         "prcp": asos66_daily.pivot(index="date_int", columns="stn", values="precip").reindex(columns=stns66),
     }
-    nk_coords = pd.read_csv("/working_dir/c_d6fb87aa2adf01fb/data/nk/nk27_stations_meta.csv").sort_values("stn").reset_index(drop=True)
-    nk27_daily = pd.read_parquet("/working_dir/c_d6fb87aa2adf01fb/data/nk/nk27_daily_2022_2026.parquet")
+    nk_coords = pd.read_csv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nk", "nk27_stations_meta.csv")).sort_values("stn").reset_index(drop=True)
+    nk27_daily = pd.read_parquet(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nk", "nk27_daily_2022_2026.parquet"))
     nk27_daily["date_int"] = nk27_daily["date"].dt.strftime("%Y%m%d").astype(int)
     stns27 = nk_coords["stn"].tolist()
     nk27_piv = {

@@ -1,10 +1,10 @@
-# Large local intermediate caches (2.6 GB) and raw NetCDF archives
+# Large raw archives (>500 MB) and intermediate 2.6 GB NPZ caches
+data/glosea6/
 data_cache/
 *.nc
 *.tar.gz
-*.parquet
 
-# Python artifacts
+# Python & macOS artifacts
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
