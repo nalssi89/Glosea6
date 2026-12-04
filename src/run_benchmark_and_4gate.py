@@ -89,7 +89,7 @@ def block_bootstrap_ci(diff_by_init, n_boot=500, seed=42):
     return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
 
 
-def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
+def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv, nk_coords, nk27_piv, land_mask):
     t0 = time.time()
     cpath = os.path.join(CACHE_DIR, f"cache_{var_g6}_{scale}_L{lead}.npz")
     d = np.load(cpath)
@@ -116,17 +116,28 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
         _sub = piv_a.loc[int(valid_starts[_i]):int(v_ends_all[_i])]
         if len(_sub) > 0:
             obs_asos62[_i] = np.nanmean(_sub.values, axis=0)
+    piv_nk = nk27_piv[var_g6]
+    obs_nk27 = np.full((len(valid_starts), len(nk_coords)), np.nan, dtype=np.float64)
+    for _i in range(len(valid_starts)):
+        _sub_nk = piv_nk.loc[int(valid_starts[_i]):int(v_ends_all[_i])]
+        if len(_sub_nk) > 0:
+            obs_nk27[_i] = np.nanmean(_sub_nk.values, axis=0)
     qs_eval = d["qs_eval"].astype(np.float64)            # [0.10, 0.20, 0.333, 0.667, 0.80, 0.90]
 
     N, ny, nx = fc_m.shape
     cos_w = np.cos(np.deg2rad(lat))[:, None] * np.ones((1, nx))
-    cos_w = cos_w / cos_w.sum()  # area weights sum to 1
+    cos_w = cos_w * land_mask.astype(np.float64)
+    cos_w = cos_w / cos_w.sum()  # Korean Peninsula land-only area weights (SK+Jeju+NK) sum to 1
 
     # ASOS 62 bilinear sampling indices on ERA5 0.25° grid
     stn_lat = asos_coords["lat"].values
     stn_lon = asos_coords["lon"].values
     stn_iy = np.argmin(np.abs(lat[:, None] - stn_lat[None, :]), axis=0)
     stn_ix = np.argmin(np.abs(lon[:, None] - stn_lon[None, :]), axis=0)
+    nk_lat = nk_coords["lat"].values
+    nk_lon = nk_coords["lon"].values
+    nk_iy = np.argmin(np.abs(lat[:, None] - nk_lat[None, :]), axis=0)
+    nk_ix = np.argmin(np.abs(lon[:, None] - nk_lon[None, :]), axis=0)
 
     # HCST year grid (1993..2022)
     hc_years = np.arange(1993, 2023, dtype=np.float64)  # (30,)
@@ -330,7 +341,8 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
     thr_v = obs_thr[valid_i]       # (Nv, 6, ny, nx)
     mem_v = fc_n_mem[valid_i]
     inits_v = inits[valid_i]
-    asos_v = obs_asos62[valid_i]   # (Nv, 62)
+    asos_v = obs_asos62[valid_i]   # (Nv, 66)
+    nk_v = obs_nk27[valid_i]       # (Nv, 27)
     Nv = int(valid_i.sum())
 
     # Observed binary indicators for 6 thresholds: (Nv, 6, ny, nx)
@@ -396,14 +408,14 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
         var_obs = np.mean(area_mean((obs_v - obs_v.mean(axis=0, keepdims=True)) ** 2))
         vr = float(var_pred / np.maximum(var_obs, 1e-8))
 
-        obs_exc90 = (1.0 - O_ind[:, 5])  # 1 if y > P90
-        pred_exc90 = np.clip(1.0 - cdf_v[:, 5], 0.0, 1.0)
+        obs_exc90 = (1.0 - O_ind[:, 5])[:, land_mask]  # Korean Peninsula land only
+        pred_exc90 = np.clip(1.0 - cdf_v[:, 5], 0.0, 1.0)[:, land_mask]
         ot_p90 = float(np.sum(obs_exc90) / np.maximum(np.sum(pred_exc90), 1e-6))
 
-        # Discrimination: ROC-AUC for upper-quintile (y > P80) sampled cleanly
-        obs_exc80 = (1.0 - O_ind[:, 4])
-        pred_exc80 = np.clip(1.0 - cdf_v[:, 4], 0.0, 1.0)
-        auc80 = roc_auc_fast(obs_exc80[:, ::2, ::2], pred_exc80[:, ::2, ::2])
+        # Discrimination: ROC-AUC for upper-quintile (y > P80) on Korean Peninsula land
+        obs_exc80 = (1.0 - O_ind[:, 4])[:, land_mask]
+        pred_exc80 = np.clip(1.0 - cdf_v[:, 4], 0.0, 1.0)[:, land_mask]
+        auc80 = roc_auc_fast(obs_exc80, pred_exc80)
 
         # Gate 1: Ensemble-size invariance (RPSS_3 in early small-mem era vs main era vs 30yr-hcst era)
         m_small = mem_v <= 42
@@ -422,6 +434,15 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
         asos_err = mu_at_62 - asos_v
         asos_rmse = float(np.sqrt(np.nanmean(asos_err ** 2)))
         asos_bias = float(np.nanmean(asos_err))
+
+        mu_at_nk = mu_v[:, nk_iy, nk_ix]  # (Nv, 27)
+        nk_err = mu_at_nk - nk_v
+        nk_rmse = float(np.sqrt(np.nanmean(nk_err ** 2)))
+        nk_bias = float(np.nanmean(nk_err))
+
+        kor93_err = np.concatenate([asos_err, nk_err], axis=1)  # (Nv, 93)
+        kor93_rmse = float(np.sqrt(np.nanmean(kor93_err ** 2)))
+        kor93_bias = float(np.nanmean(kor93_err))
 
         rows.append({
             "variable": var_g6,
@@ -449,6 +470,10 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
             "rpss3_era_30yr": round(rpss_30yr, 4) if np.isfinite(rpss_30yr) else None,
             "asos66_rmse": round(asos_rmse, 3),
             "asos66_bias": round(asos_bias, 3),
+            "nk27_rmse": round(nk_rmse, 3),
+            "nk27_bias": round(nk_bias, 3),
+            "kor93_rmse": round(kor93_rmse, 3),
+            "kor93_bias": round(kor93_bias, 3),
         })
 
         # Save spatial skill grid (57x49) for key methods (Raw, CCR_Detrend, Primary, PBC)
@@ -457,14 +482,14 @@ def evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv):
             sp_crpss = 1.0 - crps_g.mean(axis=0) / np.maximum(clim_crps_grid.mean(axis=0), 1e-8)
             sp_bias = err.mean(axis=0)
             spatial_maps[m] = {
-                "rpss3": np.round(sp_rpss3, 4).astype(np.float32),
-                "crpss": np.round(sp_crpss, 4).astype(np.float32),
-                "bias": np.round(sp_bias, 3).astype(np.float32),
+                "rpss3": np.where(land_mask, np.round(sp_rpss3, 4), np.nan).astype(np.float32),
+                "crpss": np.where(land_mask, np.round(sp_crpss, 4), np.nan).astype(np.float32),
+                "bias": np.where(land_mask, np.round(sp_bias, 3), np.nan).astype(np.float32),
             }
 
     # Save spatial maps NPZ for this target
     sp_out = os.path.join(RES_DIR, f"spatial_{var_g6}_{scale}_L{lead}.npz")
-    save_dict = {"lat": lat, "lon": lon}
+    save_dict = {"lat": lat, "lon": lon, "land_mask": land_mask}
     for m, dmap in spatial_maps.items():
         for k, arr in dmap.items():
             save_dict[f"{m}__{k}"] = arr
@@ -484,15 +509,32 @@ def main():
         "t15m": asos66_daily.pivot(index="date_int", columns="stn", values="tmean").reindex(columns=stns66),
         "prcp": asos66_daily.pivot(index="date_int", columns="stn", values="precip").reindex(columns=stns66),
     }
+    nk_coords = pd.read_csv("/working_dir/c_d6fb87aa2adf01fb/data/nk/nk27_stations_meta.csv").sort_values("stn").reset_index(drop=True)
+    nk27_daily = pd.read_parquet("/working_dir/c_d6fb87aa2adf01fb/data/nk/nk27_daily_2022_2026.parquet")
+    nk27_daily["date_int"] = nk27_daily["date"].dt.strftime("%Y%m%d").astype(int)
+    stns27 = nk_coords["stn"].tolist()
+    nk27_piv = {
+        "t15m": nk27_daily.pivot(index="date_int", columns="stn", values="tmean_c").reindex(columns=stns27),
+        "prcp": nk27_daily.pivot(index="date_int", columns="stn", values="prcp_mm").reindex(columns=stns27),
+    }
+    mask_npz = np.load(os.path.join(RES_DIR, "korea_land_mask_025deg.npz"))
+    land_mask = mask_npz["mask_all"].astype(bool)
+    print(f"[MAIN] Korean Peninsula land mask loaded: {land_mask.sum()} cells (SK+Jeju+NK), Stations: ASOS 66 + NK 27 = 93")
     targets = [
         ("t15m", "mon", 1), ("t15m", "mon", 2), ("t15m", "mon", 3),
         ("prcp", "mon", 1), ("prcp", "mon", 2), ("prcp", "mon", 3),
         ("t15m", "week", 3), ("t15m", "week", 4), ("t15m", "week", 5), ("t15m", "week", 6),
         ("prcp", "week", 3), ("prcp", "week", 4), ("prcp", "week", 5), ("prcp", "week", 6),
     ]
+    from concurrent.futures import ProcessPoolExecutor
     all_rows = []
-    for var_g6, scale, lead in targets:
-        all_rows.extend(evaluate_target(var_g6, scale, lead, asos_coords, asos66_piv))
+    with ProcessPoolExecutor(max_workers=2) as ex:
+        futs = [
+            ex.submit(evaluate_target, var_g6, scale, lead, asos_coords, asos66_piv, nk_coords, nk27_piv, land_mask)
+            for var_g6, scale, lead in targets
+        ]
+        for fut in futs:
+            all_rows.extend(fut.result())
 
     res_df = pd.DataFrame(all_rows)
     csv_path = os.path.join(RES_DIR, "benchmark_summary_all14.csv")
@@ -512,13 +554,13 @@ def main():
             ser=("ser", "mean"),
             ot_p90=("ot_p90", "mean"),
             auc80=("roc_auc80", "mean"),
-            asos_rmse=("asos66_rmse", "mean"),
+            asos_rmse=("asos66_rmse", "mean"), nk_rmse=("nk27_rmse", "mean"), kor93_rmse=("kor93_rmse", "mean"),
         )
     )
     for (v, sc), g in grp.groupby(["variable", "scale"]):
         print(f"=== SUMMARY: {v.upper()} | {sc.upper()} (ERA5 0.25° Grid, 2022-2026 230 Inits) ===")
         print(g.sort_values("rpss3", ascending=False)[
-            ["method", "bias", "rmse", "crpss", "rpss3", "bss_u20", "bss_p90", "ser", "ot_p90", "auc80", "asos_rmse"]
+            ["method", "bias", "rmse", "crpss", "rpss3", "bss_u20", "bss_p90", "ser", "ot_p90", "auc80", "asos_rmse", "nk_rmse", "kor93_rmse"]
         ].to_string(index=False))
         print()
 

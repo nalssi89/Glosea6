@@ -21,7 +21,9 @@ RES_DIR = os.path.join(REPO_DIR, "results")
 DOCS_DIR = os.path.join(REPO_DIR, "docs")
 OUT_ART = "/working_dir/c_d6fb87aa2adf01fb/artifacts/file_generation/ttl=63d/output"
 GEO_PATH = "/working_dir/c_d6fb87aa2adf01fb/data/geo/southkorea_maps.geojson"
+NK_GEO_PATH = "/working_dir/c_d6fb87aa2adf01fb/data/geo/northkorea_adm0.geojson"
 ASOS_META = "/working_dir/c_d6fb87aa2adf01fb/data/asos/asos66_stations_meta.csv"
+NK_META = "/working_dir/c_d6fb87aa2adf01fb/data/nk/nk27_stations_meta.csv"
 
 os.makedirs(DOCS_DIR, exist_ok=True)
 os.makedirs(OUT_ART, exist_ok=True)
@@ -77,20 +79,25 @@ def build_dashboard_payload():
                 continue
             m, metric = k.split("__", 1)
             arr = npz[k]
-            # Compact little-endian int16 base64 encoding (~1.8 MB total HTML)
+            # Compact little-endian int16 base64 encoding with -32768 NaN sentinel for ocean/non-Korea mask
             scale = 100.0 if metric == "bias" else 1000.0
-            clean = np.where(np.isfinite(arr), arr, 0.0)
-            q = np.clip(np.round(clean * scale), -32000, 32000).astype("<i2")
+            finite = np.isfinite(arr)
+            q = np.where(finite, np.clip(np.round(np.where(finite, arr, 0.0) * scale), -32000, 32000), -32768).astype("<i2")
             b64 = base64.b64encode(q.tobytes()).decode("ascii")
             spatial[key].setdefault(m, {})[metric] = [b64, scale]
 
+    meta27 = pd.read_csv(NK_META)
     stations = [
         {"stn": int(r["stn"]), "name": r["name"], "group": r["group"],
          "lat": round(float(r["lat"]), 3), "lon": round(float(r["lon"]), 3), "ht": round(float(r["ht"]), 1)}
         for _, r in meta66.iterrows()
+    ] + [
+        {"stn": int(r["stn"]), "name": r["name"], "group": "북한27",
+         "lat": round(float(r["lat"]), 3), "lon": round(float(r["lon"]), 3), "ht": round(float(r["ht"]), 1)}
+        for _, r in meta27.iterrows()
     ]
-    coast_rings = simplify_korea_geojson(GEO_PATH)
-    print(f"[PAYLOAD] {len(records)} metric rows, {len(spatial)} spatial targets, {len(stations)} ASOS stations, {len(coast_rings)} coastline rings")
+    coast_rings = simplify_korea_geojson(GEO_PATH, stride=5, min_pts=10) + simplify_korea_geojson(NK_GEO_PATH, stride=4, min_pts=10)
+    print(f"[PAYLOAD] {len(records)} metric rows, {len(spatial)} spatial targets, {len(stations)} stations (ASOS66+NK27), {len(coast_rings)} coastline rings")
     return {
         "generated_at": "2026-12-04",
         "lat": lat_list,
@@ -303,7 +310,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <body>
   <header>
     <h1>GloSea6 한반도 ERA5 0.25° 격자 객관기후예측 편의보정 4-Gate 검증 대시보드</h1>
-    <p>대상 기간: 2022–2026 실시간 FCST 230회 전진 검증 (30년 HCST 1993–2022 · 가변 멤버 전수 반영) &nbsp;|&nbsp; ERA5 0.25° (57×49, 2,793격자) &amp; ASOS 대표 66개 지점 교차검증</p>
+    <p>대상 기간: 2022–2026 실시간 FCST 230회 전진 검증 (30년 HCST 1993–2022 · 가변 멤버 전수 반영) &nbsp;|&nbsp; 한반도 육상 정밀 해안선 마스크 (남한·제주·북한 403격자) &amp; 남북한 93개 지점(ASOS 66 + 북한 GTS 27) 교차검증</p>
   </header>
 
   <div class="container">
@@ -311,22 +318,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="kpi-card">
         <div class="kpi-label">기온 1개월(W03–W06) 최종 추천</div>
         <div class="kpi-val">PBC + NGR_Trend</div>
-        <div class="kpi-sub">RPSS3 +0.288 · BSS(P90) +0.302 · SER 0.993</div>
+        <div class="kpi-sub">한반도 육상 RPSS3 +0.229 · BSS(P90) +0.247 · SER 0.964</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">기온 3개월(M01–M03) 최종 추천</div>
         <div class="kpi-val">PBC + CCR_Detrend</div>
-        <div class="kpi-sub">RPSS3 +0.420 · CRPSS +0.286 · RMSE 1.22°C (-32%)</div>
+        <div class="kpi-sub">한반도 육상 RPSS3 +0.404 · CRPSS +0.279 · 93지점 RMSE 1.68°C (-29%)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">강수 1·3개월 최종 추천</div>
         <div class="kpi-val">BJP_LogSinh (+ CCR)</div>
-        <div class="kpi-sub">3개월 RPSS3 +0.021 · 1개월 유일 양(+) RPSS3 +0.006</div>
+        <div class="kpi-sub">3개월 RPSS3 +0.041(CCR)/+0.037(BJP) · 1개월 유일 양(+) RPSS3 +0.005</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Gate 2 탈락(주의) 기법</div>
         <div class="kpi-val" style="color:var(--bad);">QM_Static</div>
-        <div class="kpi-sub">강수 CRPSS -0.995 · SER 3.49 · 기온 편향 +1.20°C</div>
+        <div class="kpi-sub">강수 CRPSS -0.956 · SER 3.72 · 기온 육상 편향 +1.33°C</div>
       </div>
     </div>
 
@@ -362,7 +369,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </select>
       </div>
       <div class="ctrl-group" style="margin-left:auto;">
-        <label>ASOS 66개 지점 오버레이</label>
+        <label>남북한 93개 지점 (내륙62·제주4·북한27)</label>
         <button id="btnToggleStn" type="button">지점 표시: ON</button>
       </div>
     </div>
@@ -371,7 +378,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="card">
         <h2>
           <span id="mapTitle">ERA5 0.25° 한반도 공간 스킬 분포</span>
-          <span id="mapBadge" class="badge badge-pass">2,793 격자</span>
+          <span id="mapBadge" class="badge badge-pass">한반도 육상 403격자</span>
         </h2>
         <div class="map-wrap">
           <canvas id="mapCanvas" width="560" height="620"></canvas>
@@ -388,7 +395,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div>
           <h2>
             <span>4-Gate 종합 성능 비교표 (선택 리드)</span>
-            <span class="badge badge-pass">ERA5 0.25° + ASOS 66</span>
+            <span class="badge badge-pass">육상 403격자 + 남북한 93지점</span>
           </h2>
           <div style="overflow-x:auto;">
             <table id="metricTable">
@@ -403,7 +410,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <th>SER</th>
                   <th>O_t(P90)</th>
                   <th>AUC80</th>
-                  <th>ASOS66 RMSE</th>
+                  <th>ASOS66</th><th>북한27</th><th>93지점</th>
                   <th>Gate 판정</th>
                 </tr>
               </thead>
@@ -442,11 +449,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h2>2027년 GloSea6 현업 객관기후예측 최종 선정 결론 (ERA5 0.25° 격자 &amp; ASOS 66개 지점 교차검증)</h2>
+      <h2>2027년 GloSea6 현업 객관기후예측 최종 선정 결론 (한반도 육상 403격자 &amp; 남북한 93개 지점 교차검증)</h2>
       <div class="note-box" style="margin-top:0;">
-        <strong>1) 기온(t15m) 최종 권장:</strong> 1개월(W03–W06)·3개월(M01–M03) 모두 <strong>확률·임계값 초과는 PBC</strong>(1개월 RPSS3 +0.288, P90 BSS +0.302, SER 0.993, O_t 1.067; 3개월 RPSS3 +0.420, P90 BSS +0.405), <strong>연속 예측 범위(분위수)는 동분산 추세 NGR/CCR</strong>(3개월 CRPSS +0.286, RMSE 1.22°C, ASOS 66지점 RMSE 1.485°C) 조합이 4-Gate 전 관문을 완벽히 통과했습니다.<br/>
-        <strong>2) 강수량(prcp) 최종 권장:</strong> <strong>BJP_LogSinh</strong>(로그-시프트 변환 0-검열 베이지안 수축)가 3개월(RPSS3 +0.021, P90 BSS +0.022, SER 1.098, O_t 1.103)과 1개월(유일한 양(+)의 RPSS3 +0.006, P90 BSS +0.015) 모두에서 1위를 기록했으며, 3개월 연속 평균·분산에서는 <strong>CCR_Detrend</strong>(CRPSS +0.010, SER 0.986)가 가장 안정적이었습니다.<br/>
-        <strong>3) 분위사상법(QM_Static) 탈락 실증:</strong> 상관관계를 무시하는 정적 QM은 강수에서 CRPSS -0.995·SER 3.49·극값 2.7배 과대경보, 기온에서 +1.20°C 온난 편향 및 RMSE 악화로 Gate 2에서 탈락했습니다.
+        <strong>1) 기온(t15m) 최종 권장:</strong> 한반도 육상(남한·제주·북한 403격자)에서 <strong>확률·극값 초과는 PBC</strong>(3개월 RPSS3 +0.404, P90 BSS +0.373, SER 1.118; 1개월 RPSS3 +0.229, P90 BSS +0.247, SER 0.964), <strong>연속 분포는 CCR_Detrend / NGR_Trend</strong> 조합이 4-Gate를 통과했습니다. 특히 북한 27지점 기온 RMSE가 월별 3.19°C→2.09°C(-34%), 한반도 93지점 통합 RMSE가 2.37°C→1.68°C(-29%)로 대폭 개선되었습니다.<br/>
+        <strong>2) 강수량(prcp) 최종 권장:</strong> <strong>BJP_LogSinh</strong>(3개월 RPSS3 +0.037, P90 BSS +0.034, 93지점 RMSE 2.90mm/일; 1개월 유일 양(+) RPSS3 +0.005)와 <strong>CCR_Detrend</strong>(3개월 RPSS3 +0.041, CRPSS +0.022, SER 1.030) 조합이 한반도 육상과 남북한 93개 지점 모두에서 Raw 대비 일관된 개선을 달성했습니다.<br/>
+        <strong>3) 분위사상법(QM_Static) 탈락 실증:</strong> 정적 QM은 육상에서 기온 +1.33°C 온난 편향 및 강수 CRPSS -0.956·SER 3.72 붕괴로 Gate 2에서 명확히 탈락했습니다.
       </div>
     </div>
   </div>
@@ -539,7 +546,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         for (let iy = 0; iy < ny; iy++) {
           const row = new Float32Array(nx);
           for (let ix = 0; ix < nx; ix++) {
-            row[ix] = dv.getInt16((iy * nx + ix) * 2, true) / scale;
+            const rawI = dv.getInt16((iy * nx + ix) * 2, true); row[ix] = (rawI === -32768) ? NaN : (rawI / scale);
           }
           grid[iy] = row;
         }
@@ -570,8 +577,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const py = padT + (ny - 1 - iy) * cellH;
         for (let ix = 0; ix < nx; ix++) {
           const px = padL + ix * cellW;
-          ctx.fillStyle = colorForVal(grid[iy][ix], vmin, vmax, metric);
-          ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
+          const vCell = grid[iy][ix];
+          if (!Number.isNaN(vCell)) {
+            ctx.fillStyle = colorForVal(vCell, vmin, vmax, metric);
+            ctx.fillRect(px, py, Math.ceil(cellW), Math.ceil(cellH));
+          }
         }
       }
 
@@ -582,8 +592,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       // Draw South Korea Coastlines & 17 Metropolitan/Provincial Boundaries
       ctx.save();
-      ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.15;
       for (const ring of DATA.coastlines) {
         ctx.beginPath();
         ring.forEach((pt, idx) => {
@@ -600,8 +610,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         for (const s of DATA.stations) {
           const x = toX(s.lon), y = toY(s.lat);
           ctx.beginPath();
-          ctx.arc(x, y, s.group === "제주4" ? 3.3 : 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = s.group === "제주4" ? "#f59e0b" : "#ffffff";
+          ctx.arc(x, y, s.group === "제주4" ? 3.3 : (s.group === "북한27" ? 2.8 : 2.4), 0, Math.PI * 2);
+          ctx.fillStyle = s.group === "제주4" ? "#f59e0b" : (s.group === "북한27" ? "#38bdf8" : "#ffffff");
           ctx.fill();
           ctx.strokeStyle = "#0f172a";
           ctx.lineWidth = 0.9;
@@ -636,8 +646,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             const d = Math.hypot(s.lat - la, s.lon - lo);
             if (d < bestD) { bestD = d; bestS = s; }
           }
-          const stnTxt = bestD < 0.35 ? ` | 최인접 ASOS: ${bestS.name}(${bestS.stn}, ${bestS.ht}m)` : "";
-          tooltip.textContent = `격자 (${la.toFixed(2)}°N, ${lo.toFixed(2)}°E) → ${m} ${metric.toUpperCase()}: ${val > 0 ? "+" : ""}${val.toFixed(3)}${stnTxt}`;
+          const stnTxt = bestD < 0.40 ? ` | 최인접 관측소: ${bestS.name}(${bestS.stn}, ${bestS.group}, ${bestS.ht}m)` : "";
+          if (Number.isNaN(val)) {
+            tooltip.textContent = `격자 (${la.toFixed(2)}°N, ${lo.toFixed(2)}°E) → 해상 / 한반도 육상 외 영역 (마스크 제외)${stnTxt}`;
+          } else {
+            tooltip.textContent = `한반도 육상 격자 (${la.toFixed(2)}°N, ${lo.toFixed(2)}°E) → ${m} ${metric.toUpperCase()}: ${val > 0 ? "+" : ""}${val.toFixed(3)}${stnTxt}`;
+          }
         }
       };
     }
@@ -673,7 +687,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <td>${r.ser.toFixed(2)}</td>
           <td>${r.ot_p90.toFixed(2)}</td>
           <td>${r.roc_auc80.toFixed(3)}</td>
-          <td>${r.asos66_rmse.toFixed(2)}</td>
+          <td>${r.asos66_rmse.toFixed(2)}</td><td>${r.nk27_rmse.toFixed(2)}</td><td style="font-weight:700;">${r.kor93_rmse.toFixed(2)}</td>
           <td>${gateStatus(r)}</td>
         </tr>`;
       }).join("");
