@@ -1,0 +1,12 @@
+# Large local intermediate caches (2.6 GB) and raw NetCDF archives
+data_cache/
+*.nc
+*.tar.gz
+*.parquet
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+.DS_Store
